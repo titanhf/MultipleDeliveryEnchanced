@@ -26,6 +26,8 @@ office-4070（`ssh office4070`）具备全部构建条件，可远程编译验�
 
 `build.ps1` 与 `.csproj` 各自维护一份源文件清单——新增 .cs 文件两处都要加。
 
+**要看游戏侧逻辑（补 patch 前的必修课）**：从 office4070 拉 `Assembly-CSharp.dll`（仅 7.8MB，`scp "office4070:D:/SteamLibrary/steamapps/common/Dyson Sphere Program/DSPGAME_Data/Managed/Assembly-CSharp.dll" <本地路径>`，SFTP 字面路径、不要加内层引号），本机用 ilspycmd 反编译：`export DOTNET_ROOT=$HOME/.dotnet PATH=$HOME/.dotnet:$HOME/.dotnet/tools:$PATH DOTNET_ROLL_FORWARD=Major`（SDK 装在用户目录，ilspycmd 8.2 目标 net6 需 roll-forward）。`ilspycmd -t <类名> xx.dll` 出 C#；`-il` 会倒出**整个程序集**的 IL（80MB+，落盘后 grep）。写 transpiler 前必须先看真实 IL 序列确认模式唯一。
+
 ## 架构
 
 6 个源文件全在 `src/`，命名空间必须是 `MultipleDelivery_MOD.src`：入口 `MultipleDelivery.Awake()` 靠反射扫描该命名空间逐类 PatchAll，**放错命名空间的 patch 类会静默不生效**。

@@ -1,5 +1,7 @@
 using HarmonyLib;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -12,8 +14,8 @@ namespace MultipleDelivery_MOD.src
     internal static class UIControlPanelPatch
     {
         private const float InspectorExtraRowHeight = 90f;
-        private const float InspectorFirstFilterX = 270f;
         private const float InspectorFilterSpacing = 60f;
+        private const float InspectorRowLeftMargin = 44f;
 
         private sealed class EntrySlot
         {
@@ -26,6 +28,8 @@ namespace MultipleDelivery_MOD.src
         private sealed class InspectorLayout
         {
             public UIFilter[] filters;
+            public readonly RectTransform[] slotEmpties = new RectTransform[6];
+            public readonly RectTransform[] slotItems = new RectTransform[6];
             public readonly Dictionary<RectTransform, Vector2> settingPositions = new Dictionary<RectTransform, Vector2>();
             public RectTransform storageModeBox;
         }
@@ -91,6 +95,7 @@ namespace MultipleDelivery_MOD.src
                 return;
             }
 
+            ApplyInspectorRowLayout(layout, __instance);
             ApplyInspectorSettingsOffset(layout, __instance.dispenser.playerMode);
             for (int i = 0; i < layout.filters.Length; i++) {
                 layout.filters[i].OnUpdate(__instance.dispenser, __instance.factory, __instance.dispenser.id);
@@ -213,19 +218,12 @@ namespace MultipleDelivery_MOD.src
                 return null;
             }
 
-            Vector2 emptyOrigin = emptyRect.anchoredPosition;
-            Vector2 itemOrigin = itemRect.anchoredPosition;
-            // The inspector's filter parent is centred well to the left of the
-            // available detail area. Keep the six-slot row in that coordinate
-            // space, but move its left edge far enough clear of the panel border
-            // for all six full-size slots (including their reset buttons).
-            emptyRect.anchoredPosition = new Vector2(InspectorFirstFilterX, emptyOrigin.y);
-            itemRect.anchoredPosition = new Vector2(InspectorFirstFilterX, itemOrigin.y);
-
             InspectorLayout layout = new InspectorLayout {
                 filters = new UIFilter[5],
                 storageModeBox = inspector.storageModeBox
             };
+            layout.slotEmpties[0] = emptyRect;
+            layout.slotItems[0] = itemRect;
             for (int i = 0; i < layout.filters.Length; i++) {
                 GameObject emptyClone = UnityEngine.Object.Instantiate(inspector.selectItemButton.gameObject, inspector.selectItemButton.transform.parent);
                 GameObject itemClone = UnityEngine.Object.Instantiate(inspector.itemButton.gameObject, inspector.itemButton.transform.parent);
@@ -233,18 +231,50 @@ namespace MultipleDelivery_MOD.src
                 itemClone.name = "multi-filter-item-" + (i + 2);
                 emptyClone.transform.localScale = Vector3.one;
                 itemClone.transform.localScale = Vector3.one;
-                RectTransform emptyCloneRect = emptyClone.transform as RectTransform;
-                RectTransform itemCloneRect = itemClone.transform as RectTransform;
-                float x = InspectorFirstFilterX - (i + 1) * InspectorFilterSpacing;
-                emptyCloneRect.anchoredPosition = new Vector2(x, emptyOrigin.y);
-                itemCloneRect.anchoredPosition = new Vector2(x, itemOrigin.y);
+                layout.slotEmpties[i + 1] = emptyClone.transform as RectTransform;
+                layout.slotItems[i + 1] = itemClone.transform as RectTransform;
                 layout.filters[i] = new UIFilter(i, emptyClone, itemClone, inspector.transform);
             }
 
             RememberSettingRoots(layout, inspector);
+            ApplyInspectorRowLayout(layout, inspector);
             ApplyInspectorSettingsOffset(layout, EPlayerDeliveryMode.None);
             inspectorLayouts[key] = layout;
             return layout;
+        }
+
+        /// <summary>
+        /// Lays the six slots out left-to-right (vanilla slot first, matching the
+        /// entry row) starting from the delivery section's rendered left edge.
+        /// The slots' parents sit in a coordinate space whose origin is nowhere
+        /// near the visible panel, so fixed anchoredPosition offsets have already
+        /// pushed slots off the panel; measuring the delivery rect is the only
+        /// reliable reference. Runs every update so it survives game re-layouts.
+        /// </summary>
+        private static void ApplyInspectorRowLayout(InspectorLayout layout, UIControlPanelDispenserInspector inspector)
+        {
+            if (inspector.deliveryRectTransform == null) {
+                return;
+            }
+            Vector3[] corners = new Vector3[4];
+            inspector.deliveryRectTransform.GetWorldCorners(corners);
+            Vector3 deliveryLeft = corners[0];
+            for (int i = 0; i < layout.slotEmpties.Length; i++) {
+                float offset = InspectorRowLeftMargin + i * InspectorFilterSpacing;
+                PositionSlot(layout.slotEmpties[i], deliveryLeft, offset);
+                PositionSlot(layout.slotItems[i], deliveryLeft, offset);
+            }
+        }
+
+        private static void PositionSlot(RectTransform rect, Vector3 worldReference, float offset)
+        {
+            RectTransform parentRect = rect != null ? rect.parent as RectTransform : null;
+            if (parentRect == null) {
+                return;
+            }
+            float left = parentRect.InverseTransformPoint(worldReference).x;
+            Vector3 position = rect.localPosition;
+            rect.localPosition = new Vector3(left + offset, position.y, position.z);
         }
 
         private static void RememberSettingRoots(InspectorLayout layout, UIControlPanelDispenserInspector inspector)
@@ -349,6 +379,83 @@ namespace MultipleDelivery_MOD.src
         private static Transform FindRelative(Transform root, string path)
         {
             return string.IsNullOrEmpty(path) ? root : root.Find(path);
+        }
+    }
+
+    /// <summary>
+    /// Makes the control panel's item filter match dispensers on any of the six
+    /// filter slots instead of only the vanilla slot. Vanilla only tests
+    /// DispenserComponent.filter, so multi-item dispensers were filtered out
+    /// unless the vanilla slot happened to hold the selected item.
+    /// </summary>
+    internal static class UIControlPanelWindowFilterPatch
+    {
+        [HarmonyPatch(typeof(UIControlPanelWindow), "DetermineFilterResults")]
+        [HarmonyTranspiler]
+        public static IEnumerable<CodeInstruction> DetermineFilterResults_Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            List<CodeInstruction> list = new List<CodeInstruction>(instructions);
+            FieldInfo dispenserFilter = AccessTools.Field(typeof(DispenserComponent), nameof(DispenserComponent.filter));
+            MethodInfo itemFilterPass = AccessTools.Method(typeof(ControlPanelFilter), nameof(ControlPanelFilter.ItemFilterPass));
+            MethodInfo replacement = AccessTools.Method(typeof(UIControlPanelWindowFilterPatch), nameof(DispenserItemFilterPass));
+            // The dispenser branch is the only place ItemFilterPass is fed from
+            // DispenserComponent.filter (station branches read StationStore.itemId):
+            //   [ldloc dispenser][ldfld DispenserComponent.filter][call ItemFilterPass]
+            // Rewriting to [ldloc dispenser][call DispenserItemFilterPass] keeps the
+            // dispenser on the stack so the helper can look up the mod slots.
+            for (int i = 1; i < list.Count; i++) {
+                if (list[i].Calls(itemFilterPass) && list[i - 1].LoadsField(dispenserFilter)) {
+                    list[i - 1].opcode = OpCodes.Call;
+                    list[i - 1].operand = replacement;
+                    list.RemoveAt(i);
+                    return list;
+                }
+            }
+            MultipleDelivery.LogWarning("Control panel filter transpiler: pattern not found, item filter only matches the vanilla slot.");
+            return list;
+        }
+
+        public static bool DispenserItemFilterPass(ref ControlPanelFilter filter, DispenserComponent dispenser)
+        {
+            if (filter.ItemFilterPass(dispenser.filter)) {
+                return true;
+            }
+            int planetId = FindDispenserPlanetId(dispenser);
+            if (planetId <= 0) {
+                return false;
+            }
+            Dictionary<int, int[]> planetData = DispenserMutiFilterManager.Instance.GetMutiFilterdata(planetId);
+            int[] extra;
+            if (planetData == null || !planetData.TryGetValue(dispenser.id, out extra) || extra == null) {
+                return false;
+            }
+            for (int i = 0; i < extra.Length; i++) {
+                if (extra[i] > 0 && filter.ItemFilterPass(extra[i])) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // DispenserComponent carries no planet reference, and dispenser ids are
+        // only unique per planet, so identify the owning factory by reference.
+        private static int FindDispenserPlanetId(DispenserComponent dispenser)
+        {
+            GameData data = GameMain.data;
+            if (data == null || dispenser == null || dispenser.id <= 0) {
+                return 0;
+            }
+            for (int i = 0; i < data.factoryCount; i++) {
+                PlanetFactory factory = data.factories[i];
+                if (factory == null || factory.transport == null) {
+                    continue;
+                }
+                DispenserComponent[] pool = factory.transport.dispenserPool;
+                if (pool != null && dispenser.id < pool.Length && ReferenceEquals(pool[dispenser.id], dispenser)) {
+                    return factory.planetId;
+                }
+            }
+            return 0;
         }
     }
 }
