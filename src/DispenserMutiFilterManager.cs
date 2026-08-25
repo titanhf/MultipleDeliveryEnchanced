@@ -22,10 +22,38 @@ namespace MultipleDelivery_MOD.src
         private static Dictionary<int, Dictionary<int, int[]>> DispenserMutiFilterdata = new Dictionary<int, Dictionary<int, int[]>>();
         private static Dictionary<int, Dictionary<int, int[]>> DispenserPlayerOrderCountdata = new Dictionary<int, Dictionary<int, int[]>>();
         private static Dictionary<int, Dictionary<int, int[]>> DispenserStorageOrderCountdata = new Dictionary<int, Dictionary<int, int[]>>();
+        private static Dictionary<int, Dictionary<int, int>> DispenserCourierCarriesData = new Dictionary<int, Dictionary<int, int>>();
 
         public Dictionary<int, int[]> GetMutiFilterdata(int planetId) => DispenserMutiFilterdata.GetValueSafe(planetId);
         public Dictionary<int, int[]> GetPlayerOrderdata(int planetId) => DispenserPlayerOrderCountdata.GetValueSafe(planetId);
         public Dictionary<int, int[]> GetStorageOrderdata(int planetId) => DispenserStorageOrderCountdata.GetValueSafe(planetId);
+
+        public int GetConfiguredCourierCarries(int planetId, int dispenserId)
+        {
+            Dictionary<int, int> planetData = DispenserCourierCarriesData.GetValueSafe(planetId);
+            if (planetData == null) {
+                return 0;
+            }
+            return planetData.GetValueSafe(dispenserId);
+        }
+
+        public int GetCourierCarries(int planetId, int dispenserId, int vanillaCourierCarries)
+        {
+            int configured = GetConfiguredCourierCarries(planetId, dispenserId);
+            return configured > 0 ? configured : vanillaCourierCarries;
+        }
+
+        public void SetCourierCarries(int planetId, int dispenserId, int courierCarries)
+        {
+            if (planetId <= 0 || dispenserId <= 0) {
+                return;
+            }
+            courierCarries = Math.Max(0, Math.Min(1000000, courierCarries));
+            if (!DispenserCourierCarriesData.ContainsKey(planetId)) {
+                DispenserCourierCarriesData[planetId] = new Dictionary<int, int>();
+            }
+            DispenserCourierCarriesData[planetId][dispenserId] = courierCarries;
+        }
 
         [HarmonyPatch(typeof(PlanetTransport), nameof(PlanetTransport.NewDispenserComponent))]
         [HarmonyPostfix]
@@ -44,6 +72,10 @@ namespace MultipleDelivery_MOD.src
                 DispenserStorageOrderCountdata[planetId] = new Dictionary<int, int[]>();
             }
             DispenserStorageOrderCountdata[planetId][__result] = new int[] { 0, 0, 0, 0, 0 };
+            if (!DispenserCourierCarriesData.ContainsKey(planetId)) {
+                DispenserCourierCarriesData[planetId] = new Dictionary<int, int>();
+            }
+            DispenserCourierCarriesData[planetId][__result] = 0;
         }
 
         [HarmonyPatch(typeof(PlanetTransport), nameof(PlanetTransport.RemoveDispenserComponent))]
@@ -72,6 +104,10 @@ namespace MultipleDelivery_MOD.src
                 return;
             }
             DispenserStorageOrderCountdata[planetId].Remove(id);
+            Dictionary<int, int> courierCarriesData = DispenserCourierCarriesData.GetValueSafe(planetId);
+            if (courierCarriesData != null) {
+                courierCarriesData.Remove(id);
+            }
         }
 
 
@@ -166,6 +202,17 @@ namespace MultipleDelivery_MOD.src
                     }
                 }
             }
+            // Added in v1.1.0. Keeping this block at the end preserves compatibility
+            // with v1.0.0 mod-save data; Import treats a missing block as defaults.
+            w.Write(DispenserCourierCarriesData.Count);
+            foreach (var outerPair in DispenserCourierCarriesData) {
+                w.Write(outerPair.Key);
+                w.Write(outerPair.Value.Count);
+                foreach (var pair in outerPair.Value) {
+                    w.Write(pair.Key);
+                    w.Write(pair.Value);
+                }
+            }
         }
 
         internal static void Import(BinaryReader r)
@@ -220,8 +267,21 @@ namespace MultipleDelivery_MOD.src
                         DispenserStorageOrderCountdata[planetId][dispenserId] = StorageOrdereds;
                     }
                 }
+                int courierCarriesPlanetCount = r.ReadInt32();
+                for (int i = 0; i < courierCarriesPlanetCount; i++) {
+                    int planetId = r.ReadInt32();
+                    int dispenserCount = r.ReadInt32();
+                    if (!DispenserCourierCarriesData.ContainsKey(planetId)) {
+                        DispenserCourierCarriesData[planetId] = new Dictionary<int, int>();
+                    }
+                    for (int j = 0; j < dispenserCount; j++) {
+                        int dispenserId = r.ReadInt32();
+                        int courierCarries = r.ReadInt32();
+                        DispenserCourierCarriesData[planetId][dispenserId] = courierCarries;
+                    }
+                }
             } catch (EndOfStreamException) {
-                // ignored
+                // v1.0.0 saves end before the courier-capacity block.
             }
         }
 
@@ -230,6 +290,7 @@ namespace MultipleDelivery_MOD.src
             DispenserMutiFilterdata.Clear();
             DispenserPlayerOrderCountdata.Clear();
             DispenserStorageOrderCountdata.Clear();
+            DispenserCourierCarriesData.Clear();
         }
 
         [HarmonyPatch(typeof(PlanetTransport), nameof(PlanetTransport.Import))]
@@ -259,6 +320,14 @@ namespace MultipleDelivery_MOD.src
             for (int m = 1; m < __instance.dispenserCursor; m++) {
                 if (!DispenserStorageOrderCountdata[planetId].ContainsKey(m)) {
                     DispenserStorageOrderCountdata[planetId][m] = new int[] { 0, 0, 0, 0, 0 };
+                }
+            }
+            if (!DispenserCourierCarriesData.ContainsKey(planetId)) {
+                DispenserCourierCarriesData[planetId] = new Dictionary<int, int>();
+            }
+            for (int m = 1; m < __instance.dispenserCursor; m++) {
+                if (!DispenserCourierCarriesData[planetId].ContainsKey(m)) {
+                    DispenserCourierCarriesData[planetId][m] = 0;
                 }
             }
         }

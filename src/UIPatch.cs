@@ -37,7 +37,12 @@ namespace MultipleDelivery_MOD.src
             if (flag) {
                 GameObject dispenserWindow = GameObject.Find("UI Root/Overlay Canvas/In Game/Windows/Dispenser Window");
                 RectTransform windowTrans = dispenserWindow.GetComponent<RectTransform>();
-                windowTrans.sizeDelta = new Vector2(800f, 430f);
+                // Leave one complete settings row below Max Charge Power for the
+                // direct courier-capacity editor. Preserve a larger size supplied
+                // by another mod instead of shrinking it back to our minimum.
+                windowTrans.sizeDelta = new Vector2(
+                    Mathf.Max(800f, windowTrans.sizeDelta.x),
+                    Mathf.Max(545f, windowTrans.sizeDelta.y));
 
 
                 Transform transform1 = GameObject.Find("UI Root/Overlay Canvas/In Game/Windows/Dispenser Window/panel-mid/warning-tip-box").transform;

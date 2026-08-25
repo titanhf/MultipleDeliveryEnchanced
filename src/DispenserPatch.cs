@@ -278,6 +278,7 @@ namespace MultipleDelivery_MOD.src
         [HarmonyPrefix]
         public static bool DispenserComponent_InternalTick(DispenserComponent __instance, PlanetFactory factory, EntityData[] entityPool, DispenserComponent[] dispenserPool, Vector3 playerPos, long time, float power, float courierSpeed, int courierCarries, double deliveryRange)
         {
+            courierCarries = DispenserMutiFilterManager.Instance.GetCourierCarries(factory.planet.id, __instance.id, courierCarries);
             //if (__instance.filter == 1099) {
             //    factory.transport.SetDispenserFilter(__instance.id, 0);
             //}
@@ -938,6 +939,7 @@ namespace MultipleDelivery_MOD.src
         [HarmonyPrefix]
         public static bool DispenserComponent_OnRematchPairs_Patch(DispenserComponent __instance, PlanetFactory factory, DispenserComponent[] dispenserPool, int keyId, int courierCarries)
         {
+            courierCarries = DispenserMutiFilterManager.Instance.GetCourierCarries(factory.planet.id, __instance.id, courierCarries);
             if (__instance.pairProcess < __instance.playerPairCount) {
                 __instance.pairProcess = __instance.playerPairCount;
             } else if (__instance.pairProcess > __instance.pairCount - 1) {
