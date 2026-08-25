@@ -19,11 +19,15 @@ namespace MultipleDelivery_MOD.src
         private static RectTransform windowRect;
         private static RectTransform sliderRect;
         private static Text powerRowLabel;
-        private static bool fitIneffective;
+        private static RectTransform liftedSettingsRoot;
+        private static Vector2 liftedSettingsBase;
+        private static bool liftedSettingsCaptured;
+        private static bool liftSearched;
         private static int displayedPlanetId;
         private static int displayedDispenserId;
 
-        private const float FitMargin = 16f;
+        // Room for the extra row: 30 for the controls plus breathing space.
+        private const float ExtraWindowHeight = 44f;
 
         [HarmonyPatch(typeof(VFPreload), "InvokeOnLoadWorkEnded")]
         [HarmonyPostfix]
@@ -108,17 +112,94 @@ namespace MultipleDelivery_MOD.src
         [HarmonyPostfix]
         public static void OnDispenserIdChange(UIDispenserWindow __instance)
         {
-            // The game re-applies its own window size when the window opens, so
-            // the preload-time layout does not survive; redo it on every open.
-            fitIneffective = false;
-            ApplyRowLayout();
             RefreshCapacityEditor(__instance, true);
         }
 
         /// <summary>
-        /// Positions the label/input as a row below the max-charging-power row
-        /// and grows the window until the row fits inside it. Idempotent; must
-        /// run again whenever the game may have re-laid-out the window.
+        /// ValueToUI recomputes the window height from scratch (328 plus per-state
+        /// extras) and writes sizeDelta on every update, so any height set earlier
+        /// is overwritten. This postfix runs right after that write: extend the
+        /// height for our row, and lift the bottom-anchored settings block by the
+        /// same amount — bottom-anchored content rides the bottom edge down, which
+        /// is why extending the height alone left the row exactly as clipped as
+        /// before (measured: deficit unchanged by growth).
+        /// </summary>
+        [HarmonyPatch(typeof(UIDispenserWindow), "ValueToUI")]
+        [HarmonyPostfix]
+        public static void AfterValueToUI()
+        {
+            if (capacityInput == null || windowRect == null || sliderRect == null) {
+                return;
+            }
+
+            Vector2 size = windowRect.sizeDelta;
+            windowRect.sizeDelta = new Vector2(size.x, size.y + ExtraWindowHeight);
+
+            if (!liftSearched) {
+                liftSearched = true;
+                liftedSettingsRoot = FindBottomAnchoredRoot();
+                LogSliderHierarchy();
+            }
+            if (liftedSettingsRoot != null) {
+                if (!liftedSettingsCaptured) {
+                    liftedSettingsBase = liftedSettingsRoot.anchoredPosition;
+                    liftedSettingsCaptured = true;
+                }
+                liftedSettingsRoot.anchoredPosition = new Vector2(liftedSettingsBase.x, liftedSettingsBase.y + ExtraWindowHeight);
+            }
+
+            ApplyRowLayout();
+        }
+
+        /// <summary>
+        /// Walks from the slider up to the window and returns the outermost
+        /// ancestor that is purely bottom-anchored (the whole settings block).
+        /// Null when the chain is top-anchored, in which case the height
+        /// extension alone already clears the row.
+        /// </summary>
+        private static RectTransform FindBottomAnchoredRoot()
+        {
+            RectTransform found = null;
+            Transform current = sliderRect.parent;
+            while (current != null && current != windowRect.transform) {
+                RectTransform rect = current as RectTransform;
+                if (rect != null && rect.anchorMin.y == rect.anchorMax.y && rect.anchorMax.y < 0.5f) {
+                    found = rect;
+                }
+                current = current.parent;
+            }
+            return found;
+        }
+
+        private static void LogSliderHierarchy()
+        {
+            System.Text.StringBuilder builder = new System.Text.StringBuilder("Courier capacity hierarchy:");
+            Transform current = sliderRect;
+            while (current != null) {
+                RectTransform rect = current as RectTransform;
+                if (rect != null) {
+                    builder.AppendFormat(
+                        "\n  '{0}' anchorMin=({1:F2},{2:F2}) anchorMax=({3:F2},{4:F2}) pivot=({5:F2},{6:F2}) anchoredPos=({7:F1},{8:F1}) sizeDelta=({9:F0},{10:F0})",
+                        current.name,
+                        rect.anchorMin.x, rect.anchorMin.y,
+                        rect.anchorMax.x, rect.anchorMax.y,
+                        rect.pivot.x, rect.pivot.y,
+                        rect.anchoredPosition.x, rect.anchoredPosition.y,
+                        rect.sizeDelta.x, rect.sizeDelta.y);
+                }
+                if (current == windowRect.transform) {
+                    break;
+                }
+                current = current.parent;
+            }
+            builder.AppendFormat("\n  lifted: {0}", liftedSettingsRoot != null ? liftedSettingsRoot.name : "(none)");
+            MultipleDelivery.LogInfo(builder.ToString());
+        }
+
+        /// <summary>
+        /// Positions the label/input as a row below the max-charging-power row.
+        /// Idempotent; rerun from the ValueToUI postfix after every vanilla
+        /// re-layout. Window height is handled in AfterValueToUI.
         /// </summary>
         private static void ApplyRowLayout()
         {
@@ -147,44 +228,6 @@ namespace MultipleDelivery_MOD.src
             float inputLeft = Mathf.Max(sliderBottomLeft.x, labelLeft + capacityLabel.preferredWidth + 12f);
             RectTransform inputRect = (RectTransform)capacityInput.transform;
             inputRect.localPosition = new Vector3(inputLeft + inputRect.sizeDelta.x * 0.5f, rowY, 0f);
-
-            FitWindowHeight(inputRect);
-        }
-
-        private static void FitWindowHeight(RectTransform rowRect)
-        {
-            float deficit = RowBottomDeficit(rowRect, FitMargin);
-            if (deficit <= 0.5f) {
-                return;
-            }
-            // How much clearance one unit of extra height buys depends on the
-            // window pivot and the row's anchoring, so measure instead of
-            // assuming and iterate until the row clears the bottom edge.
-            for (int i = 0; i < 4 && deficit > 0.5f; i++) {
-                windowRect.sizeDelta = new Vector2(windowRect.sizeDelta.x, windowRect.sizeDelta.y + deficit);
-                float remaining = RowBottomDeficit(rowRect, FitMargin);
-                if (remaining >= deficit - 0.5f) {
-                    fitIneffective = true;
-                    MultipleDelivery.LogWarning(string.Format(
-                        "Courier capacity fit: growing the window has no effect (row anchored to bottom?), remaining deficit {0:F1}",
-                        remaining));
-                    return;
-                }
-                deficit = remaining;
-            }
-            MultipleDelivery.LogInfo(string.Format(
-                "Courier capacity fit: window resized to {0:F0}x{1:F0}, remaining deficit {2:F1}",
-                windowRect.sizeDelta.x, windowRect.sizeDelta.y, deficit));
-        }
-
-        private static float RowBottomDeficit(RectTransform rowRect, float margin)
-        {
-            Vector3[] corners = new Vector3[4];
-            windowRect.GetWorldCorners(corners);
-            float windowBottom = windowRect.InverseTransformPoint(corners[0]).y;
-            rowRect.GetWorldCorners(corners);
-            float rowBottom = windowRect.InverseTransformPoint(corners[0]).y;
-            return windowBottom + margin - rowBottom;
         }
 
         private static Text FindPowerRowLabel(Transform parent)
@@ -203,14 +246,6 @@ namespace MultipleDelivery_MOD.src
         public static void OnWindowUpdate(UIDispenserWindow __instance)
         {
             RefreshCapacityEditor(__instance, false);
-
-            // Self-heal if the game re-laid-out the window after our open-time
-            // pass; fitIneffective stops a hopeless case from retrying per frame.
-            if (!fitIneffective && capacityInput != null && windowRect != null
-                && capacityInput.gameObject.activeSelf
-                && RowBottomDeficit((RectTransform)capacityInput.transform, FitMargin) > 0.5f) {
-                ApplyRowLayout();
-            }
         }
 
         private static void RefreshCapacityEditor(UIDispenserWindow window, bool force)
