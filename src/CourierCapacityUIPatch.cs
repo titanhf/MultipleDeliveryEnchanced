@@ -16,8 +16,14 @@ namespace MultipleDelivery_MOD.src
         private static InputField capacityInput;
         private static Text capacityLabel;
         private static UIDispenserWindow dispenserWindow;
+        private static RectTransform windowRect;
+        private static RectTransform sliderRect;
+        private static Text powerRowLabel;
+        private static bool fitIneffective;
         private static int displayedPlanetId;
         private static int displayedDispenserId;
+
+        private const float FitMargin = 16f;
 
         [HarmonyPatch(typeof(VFPreload), "InvokeOnLoadWorkEnded")]
         [HarmonyPostfix]
@@ -41,7 +47,7 @@ namespace MultipleDelivery_MOD.src
                 return;
             }
 
-            RectTransform sliderRect = dispenserWindow.maxChargePowerSlider != null
+            sliderRect = dispenserWindow.maxChargePowerSlider != null
                 ? dispenserWindow.maxChargePowerSlider.GetComponent<RectTransform>()
                 : null;
             if (sliderRect == null) {
@@ -49,24 +55,20 @@ namespace MultipleDelivery_MOD.src
                 return;
             }
 
-            // The slider lives inside a nested settings container. New controls
-            // must share that parent; using panel-mid mixes two coordinate spaces.
-            // Positions must be derived from the slider's rendered corners, NOT
-            // from its anchoredPosition: that value is relative to the slider's
-            // own anchor/pivot setup, and guessing it has already sent this row
-            // outside the window twice (upper-right once, lower-left once).
+            // The slider lives inside the 'max-charging-power' row container.
+            // New controls must share that parent; using panel-mid mixes two
+            // coordinate spaces. All positioning happens in ApplyRowLayout from
+            // rendered corners, NOT from anchoredPosition (anchor/pivot dependent,
+            // already sent the row outside the window twice).
+            windowRect = windowObject.GetComponent<RectTransform>();
             Transform parent = sliderRect.parent;
-            Vector3[] sliderCorners = new Vector3[4];
-            sliderRect.GetWorldCorners(sliderCorners);
-            Vector3 sliderBottomLeft = parent.InverseTransformPoint(sliderCorners[0]);
-            float rowY = sliderBottomLeft.y - 24f;
+            powerRowLabel = FindPowerRowLabel(parent);
 
             capacityLabel = CreateTextClone(dispenserWindow.maxChargePowerValue, parent, "courier-capacity-label");
             RectTransform labelRect = capacityLabel.rectTransform;
             SetCenterAnchors(labelRect);
-            labelRect.sizeDelta = new Vector2(190f, 30f);
-            labelRect.localPosition = new Vector3(sliderBottomLeft.x - 103f, rowY, 0f);
-            capacityLabel.alignment = TextAnchor.MiddleRight;
+            labelRect.sizeDelta = new Vector2(200f, 30f);
+            capacityLabel.alignment = TextAnchor.MiddleLeft;
             capacityLabel.text = "单次货运数量（0=原版）";
 
             GameObject inputObject = new GameObject("courier-capacity-input", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(InputField));
@@ -74,11 +76,6 @@ namespace MultipleDelivery_MOD.src
             RectTransform inputRect = inputObject.GetComponent<RectTransform>();
             SetCenterAnchors(inputRect);
             inputRect.sizeDelta = new Vector2(120f, 30f);
-            inputRect.localPosition = new Vector3(sliderBottomLeft.x + 60f, rowY, 0f);
-
-            MultipleDelivery.LogInfo(string.Format(
-                "Courier capacity row created under '{0}': slider bottom-left=({1:F1}, {2:F1}), rowY={3:F1}",
-                parent.name, sliderBottomLeft.x, sliderBottomLeft.y, rowY));
 
             Image background = inputObject.GetComponent<Image>();
             background.color = new Color(0.055f, 0.09f, 0.11f, 0.92f);
@@ -103,13 +100,102 @@ namespace MultipleDelivery_MOD.src
             capacityInput.characterLimit = 7;
             capacityInput.lineType = InputField.LineType.SingleLine;
             capacityInput.onEndEdit.AddListener(OnCapacityEndEdit);
+
+            ApplyRowLayout();
         }
 
         [HarmonyPatch(typeof(UIDispenserWindow), "OnDispenserIdChange")]
         [HarmonyPostfix]
         public static void OnDispenserIdChange(UIDispenserWindow __instance)
         {
+            // The game re-applies its own window size when the window opens, so
+            // the preload-time layout does not survive; redo it on every open.
+            fitIneffective = false;
+            ApplyRowLayout();
             RefreshCapacityEditor(__instance, true);
+        }
+
+        /// <summary>
+        /// Positions the label/input as a row below the max-charging-power row
+        /// and grows the window until the row fits inside it. Idempotent; must
+        /// run again whenever the game may have re-laid-out the window.
+        /// </summary>
+        private static void ApplyRowLayout()
+        {
+            if (capacityInput == null || capacityLabel == null || sliderRect == null || windowRect == null) {
+                return;
+            }
+
+            Transform parent = sliderRect.parent;
+            Vector3[] corners = new Vector3[4];
+            sliderRect.GetWorldCorners(corners);
+            Vector3 sliderBottomLeft = parent.InverseTransformPoint(corners[0]);
+            float rowY = sliderBottomLeft.y - 24f;
+
+            // Align the label's left edge with the vanilla row label so the two
+            // rows read as one settings column.
+            float labelLeft = sliderBottomLeft.x - 152f;
+            if (powerRowLabel != null) {
+                powerRowLabel.rectTransform.GetWorldCorners(corners);
+                labelLeft = parent.InverseTransformPoint(corners[0]).x;
+            }
+
+            RectTransform labelRect = capacityLabel.rectTransform;
+            labelRect.localPosition = new Vector3(labelLeft + labelRect.sizeDelta.x * 0.5f, rowY, 0f);
+
+            // Input starts after the label text, but never left of the slider.
+            float inputLeft = Mathf.Max(sliderBottomLeft.x, labelLeft + capacityLabel.preferredWidth + 12f);
+            RectTransform inputRect = (RectTransform)capacityInput.transform;
+            inputRect.localPosition = new Vector3(inputLeft + inputRect.sizeDelta.x * 0.5f, rowY, 0f);
+
+            FitWindowHeight(inputRect);
+        }
+
+        private static void FitWindowHeight(RectTransform rowRect)
+        {
+            float deficit = RowBottomDeficit(rowRect, FitMargin);
+            if (deficit <= 0.5f) {
+                return;
+            }
+            // How much clearance one unit of extra height buys depends on the
+            // window pivot and the row's anchoring, so measure instead of
+            // assuming and iterate until the row clears the bottom edge.
+            for (int i = 0; i < 4 && deficit > 0.5f; i++) {
+                windowRect.sizeDelta = new Vector2(windowRect.sizeDelta.x, windowRect.sizeDelta.y + deficit);
+                float remaining = RowBottomDeficit(rowRect, FitMargin);
+                if (remaining >= deficit - 0.5f) {
+                    fitIneffective = true;
+                    MultipleDelivery.LogWarning(string.Format(
+                        "Courier capacity fit: growing the window has no effect (row anchored to bottom?), remaining deficit {0:F1}",
+                        remaining));
+                    return;
+                }
+                deficit = remaining;
+            }
+            MultipleDelivery.LogInfo(string.Format(
+                "Courier capacity fit: window resized to {0:F0}x{1:F0}, remaining deficit {2:F1}",
+                windowRect.sizeDelta.x, windowRect.sizeDelta.y, deficit));
+        }
+
+        private static float RowBottomDeficit(RectTransform rowRect, float margin)
+        {
+            Vector3[] corners = new Vector3[4];
+            windowRect.GetWorldCorners(corners);
+            float windowBottom = windowRect.InverseTransformPoint(corners[0]).y;
+            rowRect.GetWorldCorners(corners);
+            float rowBottom = windowRect.InverseTransformPoint(corners[0]).y;
+            return windowBottom + margin - rowBottom;
+        }
+
+        private static Text FindPowerRowLabel(Transform parent)
+        {
+            for (int i = 0; i < parent.childCount; i++) {
+                Text text = parent.GetChild(i).GetComponent<Text>();
+                if (text != null && text != dispenserWindow.maxChargePowerValue) {
+                    return text;
+                }
+            }
+            return null;
         }
 
         [HarmonyPatch(typeof(UIDispenserWindow), "_OnUpdate")]
@@ -117,6 +203,14 @@ namespace MultipleDelivery_MOD.src
         public static void OnWindowUpdate(UIDispenserWindow __instance)
         {
             RefreshCapacityEditor(__instance, false);
+
+            // Self-heal if the game re-laid-out the window after our open-time
+            // pass; fitIneffective stops a hopeless case from retrying per frame.
+            if (!fitIneffective && capacityInput != null && windowRect != null
+                && capacityInput.gameObject.activeSelf
+                && RowBottomDeficit((RectTransform)capacityInput.transform, FitMargin) > 0.5f) {
+                ApplyRowLayout();
+            }
         }
 
         private static void RefreshCapacityEditor(UIDispenserWindow window, bool force)
