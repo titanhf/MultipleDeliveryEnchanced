@@ -50,29 +50,35 @@ namespace MultipleDelivery_MOD.src
             }
 
             // The slider lives inside a nested settings container. New controls
-            // must share that parent; using panel-mid mixes two coordinate spaces
-            // and sends the label/input to the upper-right of the window.
+            // must share that parent; using panel-mid mixes two coordinate spaces.
+            // Positions must be derived from the slider's rendered corners, NOT
+            // from its anchoredPosition: that value is relative to the slider's
+            // own anchor/pivot setup, and guessing it has already sent this row
+            // outside the window twice (upper-right once, lower-left once).
             Transform parent = sliderRect.parent;
-            float rowY = sliderRect.anchoredPosition.y - 42f;
-            float sliderWidth = Mathf.Max(160f, sliderRect.rect.width);
+            Vector3[] sliderCorners = new Vector3[4];
+            sliderRect.GetWorldCorners(sliderCorners);
+            Vector3 sliderBottomLeft = parent.InverseTransformPoint(sliderCorners[0]);
+            float rowY = sliderBottomLeft.y - 24f;
+
             capacityLabel = CreateTextClone(dispenserWindow.maxChargePowerValue, parent, "courier-capacity-label");
             RectTransform labelRect = capacityLabel.rectTransform;
-            CopyAnchors(sliderRect, labelRect);
+            SetCenterAnchors(labelRect);
             labelRect.sizeDelta = new Vector2(190f, 30f);
-            labelRect.anchoredPosition = new Vector2(
-                sliderRect.anchoredPosition.x - sliderWidth * 0.5f - 103f,
-                rowY);
+            labelRect.localPosition = new Vector3(sliderBottomLeft.x - 103f, rowY, 0f);
             capacityLabel.alignment = TextAnchor.MiddleRight;
             capacityLabel.text = "单次货运数量（0=原版）";
 
             GameObject inputObject = new GameObject("courier-capacity-input", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(InputField));
             inputObject.transform.SetParent(parent, false);
             RectTransform inputRect = inputObject.GetComponent<RectTransform>();
-            CopyAnchors(sliderRect, inputRect);
+            SetCenterAnchors(inputRect);
             inputRect.sizeDelta = new Vector2(120f, 30f);
-            inputRect.anchoredPosition = new Vector2(
-                sliderRect.anchoredPosition.x - sliderWidth * 0.5f + 60f,
-                rowY);
+            inputRect.localPosition = new Vector3(sliderBottomLeft.x + 60f, rowY, 0f);
+
+            MultipleDelivery.LogInfo(string.Format(
+                "Courier capacity row created under '{0}': slider bottom-left=({1:F1}, {2:F1}), rowY={3:F1}",
+                parent.name, sliderBottomLeft.x, sliderBottomLeft.y, rowY));
 
             Image background = inputObject.GetComponent<Image>();
             background.color = new Color(0.055f, 0.09f, 0.11f, 0.92f);
@@ -176,12 +182,12 @@ namespace MultipleDelivery_MOD.src
             rect.localScale = Vector3.one;
         }
 
-        private static void CopyAnchors(RectTransform source, RectTransform target)
+        private static void SetCenterAnchors(RectTransform rect)
         {
-            target.anchorMin = source.anchorMin;
-            target.anchorMax = source.anchorMax;
-            target.pivot = source.pivot;
-            target.localScale = Vector3.one;
+            rect.anchorMin = new Vector2(0.5f, 0.5f);
+            rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.localScale = Vector3.one;
         }
     }
 }
