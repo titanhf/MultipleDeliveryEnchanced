@@ -17,10 +17,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 office-4070（`ssh office4070`）具备全部构建条件，可远程编译验证：
 
-- 仓库克隆在 `%USERPROFILE%\build\MultipleDeliveryEnchanced`（git fetch + checkout 后用）
+- 仓库克隆在 `D:\Study\MultipleDeliveryEnchanced`（用户指定；只 git fetch/checkout 同步源码，不在里面改文件）
 - 游戏目录 `D:\SteamLibrary\steamapps\common\Dyson Sphere Program`
 - profile 目录 `%APPDATA%\Thunderstore Mod Manager\DataFolder\DysonSphereProgram\profiles\Default`
-- 产物部署：把 `bin\Release\MultipleDelivery-MOD.dll` 复制到 profile 的 `BepInEx\plugins\ProfessorCat-MultipleDelivery\` 覆盖（先备份原 DLL）
+- 构建后直接部署：把 `bin\Release\MultipleDelivery-MOD.dll` 复制到 profile 的 `BepInEx\plugins\ProfessorCat-MultipleDelivery\` 覆盖（先备份原 DLL），用户开游戏即可验收
 
 注意 cmd 单行命令里 `set P=...& %P%` 不生效（变量在 set 执行前已展开），远程命令直接写完整路径。
 
@@ -45,6 +45,7 @@ office-4070（`ssh office4070`）具备全部构建条件，可远程编译验�
 - **UIFilter 靠子物体索引硬绑定**（`GetChild(2/3/4/5)`、`Find("current-count-text")` 等），同一套假设要同时被配送器窗口 filter-icon 和总控面板 itemButton 的 prefab 满足。
 - **UI 定位一律基于渲染矩形**（`GetWorldCorners` + `InverseTransformPoint` 换算父容器坐标，或 localPosition 相对同级参照物），**不要拿别的控件的 `anchoredPosition` 加固定偏移推算**——该值依赖对方 anchor/pivot 设置，此前已两次把控件甩出窗口。也不要跨父容器混用坐标（新控件必须与参照控件同父）。
 - UI 初始化在 `VFPreload.InvokeOnLoadWorkEnded` postfix，`HarmonyPriority` 排序：UIPatch(0) 先扩窗口，CourierCapacityUIPatch(-100) 后建控件。窗口尺寸用 `Mathf.Max` 而非直接赋值（不覆盖其他 mod 设的更大值）。
+- **预加载时改的窗口尺寸活不到运行时**：游戏打开配送器窗口时会重设尺寸（1.1.5/1.1.6 的固定高度因此没生效）。依赖窗口尺寸的布局必须在窗口打开钩子（如 `OnDispenserIdChange` postfix）里重做，并用实测欠缺量迭代调整而不是设固定值，见 CourierCapacityUIPatch 的 `ApplyRowLayout`/`FitWindowHeight`。
 - 部分字典读取无 ContainsKey 保护（DispenserPatch 的 CheckItemId/GetItem*Ordered、UIFilter.OnUpdate 等），排查 KeyNotFound/NRE 先怀疑某台配送器没被生命周期钩子补上条目。
 - `DispenserMutiFilterManager.SetDispenserFilter` 里用 `LogError` 打正常流程日志是遗留调试代码，控制台刷红字不代表出错。
 
