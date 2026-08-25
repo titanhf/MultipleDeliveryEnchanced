@@ -47,7 +47,7 @@ office-4070（`ssh office4070`）具备全部构建条件，可远程编译验�
 - **UIFilter 靠子物体索引硬绑定**（`GetChild(2/3/4/5)`、`Find("current-count-text")` 等），同一套假设要同时被配送器窗口 filter-icon 和总控面板 itemButton 的 prefab 满足。
 - **UI 定位一律基于渲染矩形**（`GetWorldCorners` + `InverseTransformPoint` 换算父容器坐标，或 localPosition 相对同级参照物），**不要拿别的控件的 `anchoredPosition` 加固定偏移推算**——该值依赖对方 anchor/pivot 设置，此前已两次把控件甩出窗口。也不要跨父容器混用坐标（新控件必须与参照控件同父）。
 - UI 初始化在 `VFPreload.InvokeOnLoadWorkEnded` postfix，`HarmonyPriority` 排序：UIPatch(0) 先扩窗口，CourierCapacityUIPatch(-100) 后建控件。窗口尺寸用 `Mathf.Max` 而非直接赋值（不覆盖其他 mod 设的更大值）。
-- **预加载时改的窗口尺寸活不到运行时**：游戏打开配送器窗口时会重设尺寸（1.1.5/1.1.6 的固定高度因此没生效）。依赖窗口尺寸的布局必须在窗口打开钩子（如 `OnDispenserIdChange` postfix）里重做，并用实测欠缺量迭代调整而不是设固定值，见 CourierCapacityUIPatch 的 `ApplyRowLayout`/`FitWindowHeight`。
+- **配送器窗口高度由 `UIDispenserWindow.ValueToUI` 每帧重算重写**（基础 328 + 滞留 70/回收 20/警告 37/仓储 16），预加载或开窗时改一次高度都活不过下一帧（1.1.5–1.1.8 连续踩坑）；且设置区（含 max-charging-power 行）锚定在窗口**底部**，只增高不抬设置区的话整块跟着底边下沉、行照样被裁。正确做法是 postfix ValueToUI 每帧追加高度并同步上抬底锚容器，见 CourierCapacityUIPatch 的 `AfterValueToUI`。首次运行日志里有完整锚定层级 dump（findstr "Courier capacity hierarchy"）。
 - 部分字典读取无 ContainsKey 保护（DispenserPatch 的 CheckItemId/GetItem*Ordered、UIFilter.OnUpdate 等），排查 KeyNotFound/NRE 先怀疑某台配送器没被生命周期钩子补上条目。
 - `DispenserMutiFilterManager.SetDispenserFilter` 里用 `LogError` 打正常流程日志是遗留调试代码，控制台刷红字不代表出错。
 
