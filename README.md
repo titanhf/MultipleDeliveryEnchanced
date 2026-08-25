@@ -1,4 +1,4 @@
-# MultipleDelivery Enhanced 1.1.7
+# MultipleDelivery Enhanced 1.1.8
 
 基于 [ProfessorCat305/MultipleDelivery-MOD](https://github.com/ProfessorCat305/MultipleDelivery-MOD) 1.0.0 制作的增强版本。
 
